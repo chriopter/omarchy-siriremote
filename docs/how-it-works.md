@@ -49,10 +49,12 @@ the next touch begins.
 
 ## Buttons and menu
 
-Ring arrows go to herdr's socket API when a herdr window has focus (neighbouring pane, at the
-edge tab or workspace), otherwise they are arrow keys. Play/Pause talks MPRIS to the player
+On each new ring press, the driver checks the focused Hyprland window. In browsers it sends
+tab shortcuts or Page Up / Page Down. In OpenCode Desktop it sends the session shortcuts.
+When a herdr terminal has focus, it uses herdr's socket API (neighbouring pane, at the edge tab
+or workspace). Other windows receive ordinary arrow keys. Play/Pause talks MPRIS to the player
 that is playing. Power held opens a menu (display scaling, speaker, voice input) that the
-plugin draws in the middle of the screen; the ring drives it.
+plugin draws in the middle of the screen; the menu takes priority over the app profile.
 
 ## Voice
 

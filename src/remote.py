@@ -217,11 +217,25 @@ class VMouse:
               "vol_up": 115, "vol_down": 114, "mute": 113}                            # media keys
     # play/pause: 1x play/pause, 2x next track
     ARROWS = ("up", "down", "left", "right")
+    CTRL, SHIFT, ALT = 29, 42, 56
+    PAGE_UP, PAGE_DOWN = 104, 109
+    RING_PROFILES = {
+        "browser": {"up": (PAGE_UP,), "down": (PAGE_DOWN,),
+                    "left": (CTRL, PAGE_UP), "right": (CTRL, PAGE_DOWN)},
+        "opencode": {"up": (ALT, SHIFT, KEYMAP["up"]), "down": (ALT, SHIFT, KEYMAP["down"]),
+                     "left": (ALT, KEYMAP["up"]), "right": (ALT, KEYMAP["down"])},
+    }
+    BROWSER_CLASSES = {
+        "chrome", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "chromium-browser",
+        "brave", "brave-browser", "microsoft-edge", "vivaldi", "vivaldi-stable", "helium",
+        "firefox", "firefox-esr", "org.mozilla.firefox", "zen", "zen-browser", "librewolf",
+    }
 
     def __init__(self):
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.fd, 0x40045564, self.EV_KEY); fcntl.ioctl(self.fd, 0x40045565, self.BTN_LEFT)
-        for code in set(self.KEYMAP.values()) | {125, 15, 56, 28, 29, 164, 163, 165}:   # + Super, Tab, Alt, Enter (arrows already in)
+        profile_codes = {code for profile in self.RING_PROFILES.values() for keys in profile.values() for code in keys}
+        for code in set(self.KEYMAP.values()) | profile_codes | {15, 28, 125, 164, 163, 165}:
             fcntl.ioctl(self.fd, 0x40045565, code)
         fcntl.ioctl(self.fd, 0x40045564, 0x14)        # EV_REP: kernel auto-repeat while a key is held
         fcntl.ioctl(self.fd, 0x40045564, self.EV_REL)
@@ -436,14 +450,12 @@ class VMouse:
 
     def keys(self, pressed):
         """Press/release mapped keys on button state changes."""
-        # The ring: in herdr it moves between panes (and at the edge to the next tab or
-        # workspace, see herdr_move); everywhere else it is plain arrow keys, held like keys.
         prev = getattr(self, "_prev", set())
-        route = self.__dict__.setdefault("_route", {})
+        # Keep each held direction's original key until release, even if focus changes.
+        ring_keys = {b: code for b, code in getattr(self, "_ring_keys", {}).items() if b in pressed}
         new_arrows = [b for b in self.ARROWS if b in pressed and b not in prev]
         if MENU.open:                            # the open settings menu takes the ring, Back and TV
             for b in new_arrows:
-                route[b] = "menu"
                 threading.Thread(target=MENU.key, args=(b,), daemon=True).start()
             new_arrows = []
             closing = {b for b in ("menu", "tv") if b in pressed and b not in prev}
@@ -453,14 +465,26 @@ class VMouse:
         # Back/TV that closed the menu do nothing else until they are let go
         self._swallow = {b for b in getattr(self, "_swallow", set()) if b in pressed}
         pressed = [b for b in pressed if b not in self._swallow]
+        shortcuts = []
         if new_arrows:
-            herdr = self.herdr_focused()
+            profile = self.ring_profile()
+            bindings = self.RING_PROFILES.get(profile, {})
             for b in new_arrows:
-                route[b] = "herdr" if herdr else "key"
-                if herdr:
+                if profile == "herdr":
                     threading.Thread(target=self.herdr_move, args=(b,), daemon=True).start()
+                    continue
+                codes = bindings.get(b, (self.KEYMAP[b],))
+                if len(codes) == 1:
+                    ring_keys[b] = codes[0]
+                else:
+                    shortcuts.append(codes)
+        if shortcuts:
+            # After a focus change, a shortcut may need an arrow still held by the old profile.
+            shortcut_keys = {codes[-1] for codes in shortcuts}
+            ring_keys = {b: code for b, code in ring_keys.items() if code not in shortcut_keys}
+        self._ring_keys = ring_keys
         now = {self.KEYMAP[b] for b in pressed if b in self.KEYMAP
-               and (b not in self.ARROWS or route.get(b) == "key")}
+               and b not in self.ARROWS} | set(ring_keys.values())
         held = getattr(self, "_held", set())
         for code in held - now:
             self._ev(self.EV_KEY, code, 0)
@@ -469,6 +493,8 @@ class VMouse:
         if held != now:
             self._ev(self.EV_SYN, 0, 0)
         self._held = now
+        for codes in shortcuts:
+            self.combo(codes)
         cur = set(pressed); now_t = time.time()
         # Siri: holding it dictates (a tap sends nothing)
         if "siri" in cur and "siri" not in prev:
@@ -522,20 +548,43 @@ class VMouse:
             self._power_long = True
             MENU.toggle()
 
+    def ring_profile(self):
+        """Resolve the profile from one Hyprland focus snapshot per new press."""
+        try:
+            window = json.loads(subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True,
+                                               text=True, timeout=1, check=True).stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if not isinstance(window, dict):
+            return None
+        classes = {window.get(key, "").lower() for key in ("class", "initialClass")}
+        if classes & {"opencode", "opencode-rune", "opencode-desktop", "ai.opencode.desktop"}:
+            return "opencode"
+        tags = {tag.rstrip("*") for tag in window.get("tags", [])}
+        if classes & self.BROWSER_CLASSES or tags & {"chromium-based-browser", "firefox-based-browser"}:
+            return "browser"
+        pid = window.get("pid", 0)
+        if pid > 1 and self.herdr_focused(pid):
+            return "herdr"
+        return None
+
     @staticmethod
-    def herdr_focused():
+    def herdr_focused(window_pid):
         """Whether the focused window is the terminal a herdr client runs in."""
         try:
-            win = json.loads(subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True,
-                                            text=True, timeout=1).stdout or "{}").get("pid")
-            for pid in subprocess.run(["pgrep", "-x", "herdr"], capture_output=True, text=True).stdout.split():
-                p = int(pid)
-                while p > 1:
-                    if p == win:
-                        return True
-                    p = int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
-        except Exception:
-            pass
+            clients = subprocess.run(["pgrep", "-x", "herdr"], capture_output=True, text=True, timeout=1).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        for pid in clients.split():
+            p = int(pid)
+            while p > 1:
+                if p == window_pid:
+                    return True
+                try:
+                    with open(f"/proc/{p}/stat") as stat:
+                        p = int(stat.read().rsplit(")", 1)[1].split()[1])
+                except (OSError, ValueError, IndexError):
+                    break
         return False
 
     def herdr_move(self, direction):

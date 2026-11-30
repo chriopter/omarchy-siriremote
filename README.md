@@ -22,13 +22,20 @@ Needs BlueZ, PipeWire, libopus and Python 3; Voxtype, herdr and Hyprland as ship
 | Button | Action |
 | --- | --- |
 | Touch surface, press | Mouse, left click |
-| Ring ← → ↑ ↓ | Arrow keys; in herdr the next pane, at the edge the next tab (← →) or workspace (↑ ↓) |
+| Ring ← → ↑ ↓ | Navigation based on the focused window (see below) |
 | TV | Enter |
 | Back | Escape |
 | Power | Next workspace; held: settings menu |
 | Siri, held | Dictation with Voxtype |
 | Play/Pause | Pause or play; twice: next track |
 | Volume, Mute | Media keys |
+
+| Focused application | Ring ← / → | Ring ↑ / ↓ |
+| --- | --- | --- |
+| Browser (e.g. Chrome, Chromium, Firefox, Brave) | Previous / next tab | Page up / down |
+| OpenCode Desktop (including Rune) | Previous / next session | Previous / next unread session |
+| herdr | Neighbouring pane; at the edge, previous / next tab | Neighbouring pane; at the edge, previous / next workspace |
+| Other apps | Left / right arrow | Up / down arrow |
 
 The settings menu opens in the middle of the screen: display scaling, speaker and voice input. ↑ ↓ choose, ← → change, Back closes.
 
