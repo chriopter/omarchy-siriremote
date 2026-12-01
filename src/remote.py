@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import wave
 
 # --- Paths, live state and HID report layout ---
@@ -206,6 +207,133 @@ class Menu:
 
 
 MENU = Menu()
+
+
+class VoiceApp:
+    """klicker, the window for calling OpenCode sessions. Its socket takes frames of
+    [type][4-byte length LE][payload]: 'C' a command as text, 'A' 48 kHz mono s16le speech.
+    During a call, or while its window has focus, the Siri button talks to it instead of to Voxtype."""
+    PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "klicker.sock")
+    PROGRAMS = (os.path.expanduser("~/.local/bin/klicker"), "/usr/bin/klicker")
+
+    def __init__(self):
+        self.talk, self.lock = None, threading.Lock()
+
+    @staticmethod
+    def frame(kind, payload):
+        return kind + struct.pack("<I", len(payload)) + payload
+
+    def send(self, sk, kind, payload):
+        try:
+            sk.sendall(self.frame(kind, payload))
+            return True
+        except OSError:
+            return False
+
+    def connect(self):
+        sk = socket.socket(socket.AF_UNIX)
+        sk.settimeout(0.5)
+        try:
+            sk.connect(self.PATH)
+            return sk
+        except OSError:
+            sk.close()
+            return None
+
+    def command(self, text):
+        sk = self.connect()
+        if not sk:
+            return False
+        with sk:
+            return self.send(sk, b"C", text.encode())
+
+    def quick(self):
+        """Two taps: the list to change sessions, beside the bubble or in the window. Starts the app
+        if need be. It runs as its own unit, so restarting this driver leaves a call alone."""
+        if self.command("quick"):
+            return
+        path = next(filter(lambda p: os.access(p, os.X_OK), self.PROGRAMS), None)
+        if not path:
+            return
+        subprocess.run(["systemd-run", "--user", "--collect", "--quiet", path, "--power"], capture_output=True)
+        for _ in range(40):
+            time.sleep(0.15)
+            if self.command("quick"):
+                return
+
+    def state(self):
+        try:
+            with open(self.PATH.removesuffix("sock") + "json") as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def in_call(self):
+        """During a call the Siri button is the call's alone, wherever the focus is."""
+        return bool(self.state().get("call"))
+
+    def focused(self):
+        """Whether its open window, not the bubble, has the keyboard. It is a layer, so only it knows."""
+        return bool(self.state().get("focus"))
+
+    def menu(self):
+        """Whether its list is open. Then the ring works in it, wherever pointer and focus are;
+        in a call they do as usual, so that other windows stay usable."""
+        state = self.state()
+        return bool(state.get("open")) and not state.get("call")
+
+    def takes(self, button):
+        """Whether a ring button or Back belongs to its window. While the list of sessions is open, up,
+        down and Back; in a call on the remote up and down open it."""
+        state = self.state()
+        if state.get("shown") and state.get("picking"):
+            return button in ("up", "down", "menu")
+        if not state.get("open"):
+            return False
+        if not state.get("call"):
+            return True
+        return bool(state.get("remote") and button in ("up", "down"))
+
+    def chooses(self):
+        """The list of sessions is open: the centre and TV take the chosen one."""
+        state = self.state()
+        return bool(state.get("shown") and state.get("picking"))
+
+    def start(self):
+        """Siri down: take the speech. False when the app cannot, then it is dictation as usual."""
+        sk = self.connect()
+        if not sk:
+            return False
+        if not self.send(sk, b"C", b"talk"):
+            sk.close()
+            return False
+        with self.lock:
+            self.talk = sk
+        return True
+
+    def push(self, pcm):
+        """Speech while the button is held; True when it went to the app."""
+        with self.lock:
+            if not self.talk:
+                return False
+            if pcm:
+                data = struct.pack(f"<{len(pcm)}h", *(int(max(-1.0, min(1.0, x)) * 32767) for x in pcm))
+                if not self.send(self.talk, b"A", data):     # the app went away mid-sentence
+                    self.talk.close()
+                    self.talk = None
+            return True
+
+    def stop(self):
+        with self.lock:
+            if not self.talk:
+                return
+            self.send(self.talk, b"C", b"quiet")
+            self.talk.close()
+            self.talk = None
+
+
+APP = VoiceApp()
 
 
 class VMouse:
@@ -448,6 +576,8 @@ class VMouse:
             if ix or iy:
                 self._ev(self.EV_REL, self.REL_X, ix); self._ev(self.EV_REL, self.REL_Y, iy); self._ev(self.EV_SYN, 0, 0)
 
+    siri_s = 0.25              # shorter is a tap: dictation only starts after it
+
     def keys(self, pressed):
         """Press/release mapped keys on button state changes."""
         prev = getattr(self, "_prev", set())
@@ -462,6 +592,15 @@ class VMouse:
             if closing:
                 MENU.close()
                 self._swallow = getattr(self, "_swallow", set()) | closing
+        for b in (*self.ARROWS, "menu"):         # so does klicker with those that are its own
+            swallow = getattr(self, "_swallow", set())
+            if b not in pressed or b in prev | swallow or MENU.open or not APP.takes(b):
+                continue
+            if APP.command("key " + ("back" if b == "menu" else b)):
+                self._swallow = swallow | {b}
+                self._app_ring = 0 if b == "menu" else time.time()
+        # a swallowed button counts as new in every report, so it is dropped until it is let go
+        new_arrows = [b for b in new_arrows if b not in getattr(self, "_swallow", set())]
         # Back/TV that closed the menu do nothing else until they are let go
         self._swallow = {b for b in getattr(self, "_swallow", set()) if b in pressed}
         pressed = [b for b in pressed if b not in self._swallow]
@@ -496,19 +635,31 @@ class VMouse:
         for codes in shortcuts:
             self.combo(codes)
         cur = set(pressed); now_t = time.time()
-        # Siri: holding it dictates (a tap sends nothing)
+        # Siri: holding it dictates (a tap sends nothing), or talks to klicker in a call or
+        # while that window has focus; two taps open its list of sessions
         if "siri" in cur and "siri" not in prev:
-            self._siri_t = now_t
-            if MIC:
-                MIC.start()
-        if "siri" in prev and "siri" not in cur:
-            if now_t - getattr(self, "_siri_t", 0) < self.tap_max:   # a tap, no dictation
-                if MIC:
-                    MIC.cancel()
+            self._siri_t, self._siri_app = now_t, False
+            self._siri_double = now_t - getattr(self, "_siri_tap", 0) < self.multi_s
+            if self._siri_double:
+                self._siri_tap = 0
+                threading.Thread(target=APP.quick, daemon=True).start()
+            elif (APP.in_call() or APP.focused()) and APP.start():
+                self._siri_app = True
+            elif MIC and not APP.in_call():    # a call is never dictated, even when the app does not answer
+                MIC.arm(self.siri_s)
+        if "siri" in prev and "siri" not in cur and not getattr(self, "_siri_double", False):
+            tapped = now_t - getattr(self, "_siri_t", 0) < self.siri_s   # a tap, no dictation
+            if tapped:
+                self._siri_tap = now_t
+            if getattr(self, "_siri_app", False):
+                APP.stop()
+            elif MIC and tapped:
+                MIC.cancel()
             elif MIC:
                 MIC.release()
-        if "tv" in cur and "tv" not in prev:     # TV = Enter
-            self.combo([28])
+        if "tv" in cur and "tv" not in prev:     # TV = Enter; in klicker the same as the centre
+            if not ((APP.menu() or APP.chooses() or APP.focused()) and APP.command("select")):
+                self.combo([28])
         if "play_pause" in cur and "play_pause" not in prev:
             # 1x play/pause at once; a second press right after skips to the next track and
             # makes sure it plays (the first press had just paused it)
@@ -629,6 +780,15 @@ class VMouse:
         self._ev(self.EV_SYN, 0, 0)
 
     def click(self, down):
+        # In klicker the ring's centre is its main action, wherever the pointer is. The
+        # whole press belongs to it: reports of other buttons repeat the state meanwhile.
+        was, self._select = getattr(self, "_select", False), down
+        if down and not was:
+            # right after its arrows also without focus; otherwise the pointer may click elsewhere
+            ring = time.time() - getattr(self, "_app_ring", 0) < 5 and APP.menu()
+            self._select_app = (ring or APP.chooses() or APP.focused()) and APP.command("select")
+        if getattr(self, "_select_app", False):
+            return
         if not down and self.pressed:
             self.guard_until = time.time() + 0.2   # no jump right after a click (as SiriRemoteForge)
         if down != self.pressed:
@@ -696,6 +856,8 @@ class Voice:
         self.tx_samples += len(dec)
         pcm.extend(dec)
         self.last = time.time()
+        if APP.push(pcm):
+            return
         if MIC:
             MIC.push(pcm)
         else:
@@ -720,7 +882,7 @@ class Voice:
             frames, packets = self.frames, self.packets
             self.frames, self.packets = [], 0
             tapped = self.siri_up and self.siri_t0 and self.siri_up - self.siri_t0 < 0.35
-            if MIC or tapped or packets < 10:    # PipeWire path, or a Siri tap (= Enter), not speech
+            if MIC or tapped or packets < 10 or not frames:    # PipeWire path, a Siri tap, or klicker's speech
                 continue
             threading.Thread(target=self.dictate, args=(frames,), daemon=True).start()
 
@@ -779,6 +941,7 @@ class Mic:
         self.q, self.lock = bytearray(), threading.Lock()
         self.active, self.released, self.prev_source, self.prev_x = False, False, None, 0.0
         self.qmax, self.mlock = 0, threading.Lock()
+        self.gate, self.timer, self.early = threading.Lock(), None, None
 
     def _unload_all(self):
         for line in subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True).stdout.splitlines():
@@ -806,6 +969,13 @@ class Mic:
         self._unload_all()
 
     def push(self, pcm):
+        early = self.early
+        if early is not None:                          # not started yet: kept, so no word is lost
+            early.append(pcm)
+            return
+        self._queue(pcm)
+
+    def _queue(self, pcm):
         if self.active and not self.released and pcm:
             up, prev = [], self.prev_x                 # 48 -> 96 kHz: linear midpoints
             for x in pcm:
@@ -853,6 +1023,32 @@ class Mic:
     def _run(self, *cmd):
         subprocess.run(list(cmd), capture_output=True, timeout=5)
 
+    def arm(self, delay):
+        """Siri down: start once it is clearly held, so that taps never show Voxtype."""
+        with self.gate:
+            self.early = []
+            self.timer = threading.Timer(delay, self._fire)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _fire(self):
+        with self.gate:
+            if self.timer is not threading.current_thread():     # let go, or pressed again, meanwhile
+                return
+            self.timer = None
+            self.start()
+            for pcm in self.early:                               # with what is still being added to it
+                self._queue(pcm)
+            self.early = None
+
+    def _disarm(self):
+        """True when the button came up before dictation started. Waits for a start under way."""
+        with self.gate:
+            timer, self.timer, self.early = self.timer, None, None
+            if timer:
+                timer.cancel()
+            return bool(timer)
+
     def start(self):
         if self.active:
             return
@@ -889,18 +1085,22 @@ class Mic:
     def release(self):
         """Siri released: stop like any push-to-talk key, once the voice already received has
         gone through the pipe (0.3 s). What the remote sends after release is not used."""
+        if self._disarm():
+            return
         if self.active and not getattr(self, "finishing", False):
             self.released = self.finishing = True
             threading.Thread(target=self._finish, args=("stop",), daemon=True).start()
 
     def cancel(self):
+        if self._disarm():
+            return
         if self.active and not getattr(self, "finishing", False):
             self.finishing = True
             threading.Thread(target=self._finish, args=("cancel",), daemon=True).start()
 
     def _finish(self, how):
         t = time.time()
-        while self.q and time.time() - t < 0.5:      # play the queued voice into the pipe first
+        while self.q and time.time() - t < 1:      # play the queued voice into the pipe first
             time.sleep(0.02)
         time.sleep(0.3)                               # pipe source's 85 ms buffer, plus the last word
         self._run("voxtype", "record", how)
@@ -1065,8 +1265,12 @@ def bt_input_loop():
                     if DEBUG:
                         print("buttons", sorted(m["pressed"]), flush=True)
                     if MOUSE:
-                        MOUSE.click("select" in m["pressed"])
-                        MOUSE.keys(m["pressed"])
+                        # A mistake in what a button does must not cost the connection.
+                        try:
+                            MOUSE.click("select" in m["pressed"])
+                            MOUSE.keys(m["pressed"])
+                        except Exception:
+                            traceback.print_exc()
                     if VOICE:
                         down = "siri" in m["pressed"]
                         if down and not VOICE.siri_down: VOICE.siri_up = None; VOICE.siri_t0 = time.time()
@@ -1086,6 +1290,7 @@ def bt_input_loop():
             BT_LIVE["connected"] = False
             publish(**battery())
         finally:
+            APP.stop()               # a button held as the link went is never reported as let go
             if s:
                 s.close()
         time.sleep(1)

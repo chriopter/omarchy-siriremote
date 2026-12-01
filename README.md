@@ -26,7 +26,8 @@ Needs BlueZ, PipeWire, libopus and Python 3; Voxtype, herdr and Hyprland as ship
 | TV | Enter |
 | Back | Escape |
 | Power | Next workspace; held: settings menu |
-| Siri, held | Dictation with Voxtype |
+| Siri, held | Dictation with Voxtype; during a [Klicker](https://github.com/chriopter/klicker) call it talks to the call |
+| Siri, twice | Opens or closes the list of sessions of Klicker |
 | Play/Pause | Pause or play; twice: next track |
 | Volume, Mute | Media keys |
 
@@ -34,6 +35,7 @@ Needs BlueZ, PipeWire, libopus and Python 3; Voxtype, herdr and Hyprland as ship
 | --- | --- | --- |
 | Browser (e.g. Chrome, Chromium, Firefox, Brave) | Previous / next tab | Page up / down |
 | OpenCode Desktop (including Rune) | Previous / next session | Previous / next unread session |
+| klicker | Open / close the session list | Choose a session; the centre calls it |
 | herdr | Neighbouring pane; at the edge, previous / next tab | Neighbouring pane; at the edge, previous / next workspace |
 | Other apps | Left / right arrow | Up / down arrow |
 

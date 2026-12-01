@@ -68,6 +68,17 @@ at 96 kHz (Opus decodes at 48 kHz, doubled), which keeps it at 85 ms. The pipe i
 speech is not held back behind buffered audio. Dictating without the
 remote never sees the remote's microphone.
 
+## klicker
+
+Two taps on Siri open or close the list of sessions of klicker, starting it if need be. During
+a call, or while its window (not its bubble) has focus, Siri held sends the decoded speech straight to
+the app's socket `$XDG_RUNTIME_DIR/klicker.sock` instead of to Voxtype, so no PipeWire source is
+involved. The app writes what it is doing to `klicker.json` beside the socket; from that the
+driver knows when the ring, its centre and Back belong to the app. If the app does not answer, the button
+dictates as usual, except in a call. Frames: one byte type, four bytes length (little endian), payload;
+`C` is a command (`quick`, `select`, `key up` and so on, `talk`, `quiet`), `A` is 48 kHz mono s16le
+speech.
+
 ## Plugin
 
 The driver writes its live state (link, searching, battery, charging, listening, menu, radio interval) to
