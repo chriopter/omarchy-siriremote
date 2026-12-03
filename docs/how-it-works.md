@@ -61,8 +61,8 @@ plugin draws in the middle of the screen; the menu takes priority over the app p
 While Siri is held the remote streams `[4-byte header][length][Opus CELT-WB 20 ms]`
 (16-bit frame counter in header bytes 2–3). The service decodes it with libopus at 48 kHz and
 conceals short gaps. On Siri down it loads a PipeWire pipe source "Siri-Remote-Mic", makes it
-the default input and runs `voxtype record start`; on release it lets the voice already
-received through the pipe (0.3 s), runs `voxtype record stop`, restores the input and unloads the source. PipeWire's
+the default input and runs `hex dictation start`; on release it lets the voice already
+received through the pipe (0.3 s), runs `hex dictation stop`, restores the input and unloads the source. PipeWire's
 pipe source buffers a fixed 8192 samples, 512 ms at the stream's native 16 kHz; the source runs
 at 96 kHz (Opus decodes at 48 kHz, doubled), which keeps it at 85 ms. The pipe is kept at 4 KiB, and silence is dropped while nobody records, so
 speech is not held back behind buffered audio. Dictating without the
@@ -72,7 +72,7 @@ remote never sees the remote's microphone.
 
 Two taps on Siri open or close the list of sessions of klicker, starting it if need be. During
 a call, or while its window (not its bubble) has focus, Siri held sends the decoded speech straight to
-the app's socket `$XDG_RUNTIME_DIR/klicker.sock` instead of to Voxtype, so no PipeWire source is
+the app's socket `$XDG_RUNTIME_DIR/klicker.sock` instead of to Hex, so no PipeWire source is
 involved. The app writes what it is doing to `klicker.json` beside the socket; from that the
 driver knows when the ring, its centre and Back belong to the app. If the app does not answer, the button
 dictates as usual, except in a call. Frames: one byte type, four bytes length (little endian), payload;

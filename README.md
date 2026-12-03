@@ -2,7 +2,7 @@
 
 ![Siri Remote buttons and what they do in Omarchy](preview.png)
 
-The Apple Siri Remote (3rd generation, USB-C) as a couch controller for [Omarchy](https://omarchy.org): the touch surface moves the mouse, the Siri button dictates through the remote's own microphone with [Voxtype](https://github.com/peteonrails/voxtype), and the ring navigates [herdr](https://herdr.dev). A bar widget shows connection and battery and tunes the touch surface.
+The Apple Siri Remote (3rd generation, USB-C) as a couch controller for [Omarchy](https://omarchy.org): the touch surface moves the mouse, the Siri button dictates through the remote's own microphone with Hex, and the ring navigates [herdr](https://herdr.dev). A bar widget shows connection and battery and tunes the touch surface.
 
 ## Install
 
@@ -15,7 +15,7 @@ The first line adds the bar widget, the second the driver: udev rules, pairing (
 
 At the end `bin/setup` offers to set a 15 ms Bluetooth LE connection interval for all devices with `bin/fast-link` (edits `/etc/bluetooth/main.conf`, restarts bluetooth). At the default 30–50 ms the remote cannot send its voice as fast as you speak, so dictation falls behind by a second or more, and touch is less smooth.
 
-Needs BlueZ, PipeWire, libopus and Python 3; Voxtype, herdr and Hyprland as shipped with Omarchy. First-time pairing also needs `python-dbus` and `python-gobject`.
+Needs BlueZ, PipeWire, libopus and Python 3; Hex (with its CLI on PATH), herdr and Hyprland. First-time pairing also needs `python-dbus` and `python-gobject`.
 
 ## Buttons
 
@@ -26,7 +26,7 @@ Needs BlueZ, PipeWire, libopus and Python 3; Voxtype, herdr and Hyprland as ship
 | TV | Enter |
 | Back | Escape |
 | Power | Next workspace; held: settings menu |
-| Siri, held | Dictation with Voxtype; during a [Klicker](https://github.com/chriopter/klicker) call it talks to the call |
+| Siri, held | Dictation with Hex; during a [Klicker](https://github.com/chriopter/klicker) call it talks to the call |
 | Siri, twice | Opens or closes the list of sessions of Klicker |
 | Play/Pause | Pause or play; twice: next track |
 | Volume, Mute | Media keys |

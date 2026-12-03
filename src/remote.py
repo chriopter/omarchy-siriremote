@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apple Siri Remote gen 3: raw BLE input, uinput mouse and keys, Voxtype dictation.
+"""Apple Siri Remote gen 3: raw BLE input, uinput mouse and keys, Hex dictation.
 
 Uses only the Python standard library; voice decoding loads the system libopus.
 The Omarchy plugin reads the live state from $XDG_RUNTIME_DIR/omarchy-siriremote/state.json
@@ -166,7 +166,19 @@ class Menu:
 
     def change(self, key, step):
         if key == "scale":
-            self._sh("omarchy-hyprland-monitor-scaling", "up" if step > 0 else "down")
+            # Omarchy's steps, with 2.5 as one more between 2 and 3 (3.2 on 5K).
+            up = step > 0
+            try:
+                now = float(self._sh("omarchy-hyprland-monitor-scaling"))
+            except ValueError:
+                now = 0
+            if 2.4 < now < 2.6:
+                to = "3" if up else "2"
+            elif (up and 1.9 < now <= 2.4) or (not up and 2.6 <= now < 3.5):
+                to = "2.5"
+            else:
+                to = "up" if up else "down"
+            self._sh("omarchy-hyprland-monitor-scaling", to)
             return
         kind = "sinks" if key == "output" else "sources"
         devs, default = self._devices(kind)
@@ -212,7 +224,7 @@ MENU = Menu()
 class VoiceApp:
     """klicker, the window for calling OpenCode sessions. Its socket takes frames of
     [type][4-byte length LE][payload]: 'C' a command as text, 'A' 48 kHz mono s16le speech.
-    During a call, or while its window has focus, the Siri button talks to it instead of to Voxtype."""
+    During a call, or while its window has focus, the Siri button talks to it instead of to Hex."""
     PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "klicker.sock")
     PROGRAMS = (os.path.expanduser("~/.local/bin/klicker"), "/usr/bin/klicker")
 
@@ -799,7 +811,7 @@ class VMouse:
 MOUSE = None
 
 
-# --- Opus voice capture and Voxtype dictation ---
+# --- Opus voice capture and Hex dictation ---
 
 class Voice:
     """Decode [4B header][1B len][Opus CELT-WB 20 ms] at 48 kHz, conceal gaps and feed the mic."""
@@ -887,8 +899,8 @@ class Voice:
             threading.Thread(target=self.dictate, args=(frames,), daemon=True).start()
 
     def dictate(self, frames):
-        """Fallback without PipeWire: transcribe with the user's Voxtype setup and paste the text
-        the way Voxtype does (clipboard + Shift+Insert)."""
+        """Fallback without PipeWire: transcribe with the user's Hex setup and paste the text
+        the way Hex does (clipboard + Shift+Insert)."""
         fd, wav = tempfile.mkstemp(suffix=".wav", dir=RUN)
         os.close(fd)
         try:
@@ -896,21 +908,12 @@ class Voice:
             with wave.open(wav, "wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(self.RATE)
                 w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, x * g)) * 32767)) for x in frames))
-            env = dict(os.environ)
-            try:
-                for line in open(os.path.expanduser("~/.config/voxtype/env")):
-                    k, _, v = line.strip().partition("=")
-                    if k and not k.startswith("#"):
-                        env[k.removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
-            except OSError:
-                pass
-            p = subprocess.run(["voxtype", "-q", "transcribe", wav], capture_output=True, text=True, env=env, timeout=90)
+            p = subprocess.run(["hex", "transcribe", wav], capture_output=True, text=True, timeout=90)
         finally:
             os.unlink(wav)
-        lines = [l for l in p.stdout.splitlines() if l.strip() and not l.startswith(("Loading audio", "Audio format", "Processing "))]
-        text = " ".join(l.strip() for l in lines).strip()
+        text = p.stdout.strip()
         if p.returncode != 0 or not text:
-            print("voxtype failed:", p.returncode, p.stderr[-400:], flush=True)
+            print("hex transcribe failed:", p.returncode, p.stderr[-400:], flush=True)
             return
         subprocess.run(["wl-copy", "--", text], check=False)
         subprocess.run(["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"], check=False)
@@ -920,11 +923,11 @@ VOICE = None
 
 
 class Mic:
-    """The remote's voice as a PipeWire source ("Siri Remote Mic"), so Voxtype records it natively.
+    """The remote's voice as a PipeWire source ("Siri Remote Mic"), so Hex records it natively.
     The source exists only while dictating with the remote, so nothing else (the pedal, a
     keybinding, other apps) can ever pick it: Siri down -> load it, make it the default source,
-    `voxtype record start`; transmission over after release -> `voxtype record stop`, the previous
-    default source comes back and the source is removed again. Voxtype shows its own indicator,
+    `hex dictation start`; transmission over after release -> `hex dictation stop`, the previous
+    default source comes back and the source is removed again. Hex shows its own indicator,
     transcribes and pastes exactly as with the pedal."""
     NAME = "siri_remote_mic"
     # PipeWire's pipe source buffers a fixed 8192 samples: 512 ms at the stream's native 16 kHz,
@@ -1024,7 +1027,7 @@ class Mic:
         subprocess.run(list(cmd), capture_output=True, timeout=5)
 
     def arm(self, delay):
-        """Siri down: start once it is clearly held, so that taps never show Voxtype."""
+        """Siri down: start once it is clearly held, so that taps never show Hex."""
         with self.gate:
             self.early = []
             self.timer = threading.Timer(delay, self._fire)
@@ -1063,11 +1066,11 @@ class Mic:
                 return
             self.active, self.released, self.finishing = True, False, False
         self._run("pactl", "set-default-source", self.NAME)
-        self._run("voxtype", "record", "start")
+        self._run("hex", "dictation", "start")
         threading.Thread(target=self._grab_stream, daemon=True).start()
 
     def _grab_stream(self):
-        """PipeWire restores Voxtype's remembered input, so move its capture stream explicitly."""
+        """PipeWire restores Hex's remembered input, so move its capture stream explicitly."""
         me = None
         for line in subprocess.run(["pactl", "list", "short", "sources"], capture_output=True, text=True).stdout.splitlines():
             if self.NAME in line:
@@ -1076,7 +1079,7 @@ class Mic:
             out = subprocess.run(["pactl", "list", "source-outputs"], capture_output=True, text=True).stdout
             for block in out.split("Source Output #")[1:]:
                 sid = block.split()[0]
-                if "voxtype" in block.lower():
+                if any(line.strip() == 'application.process.binary = "hex"' for line in block.splitlines()):
                     if me and f"Source: {me}" not in block:
                         self._run("pactl", "move-source-output", sid, self.NAME)
                     return
@@ -1103,7 +1106,7 @@ class Mic:
         while self.q and time.time() - t < 1:      # play the queued voice into the pipe first
             time.sleep(0.02)
         time.sleep(0.3)                               # pipe source's 85 ms buffer, plus the last word
-        self._run("voxtype", "record", how)
+        self._run("hex", "dictation", how)
         self.active = self.finishing = False
         time.sleep(0.5)
         with self.mlock:
