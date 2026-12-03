@@ -34,7 +34,7 @@ Needs BlueZ, PipeWire, libopus and Python 3; Hex (with its CLI on PATH), herdr a
 | Focused application | Ring ← / → | Ring ↑ / ↓ |
 | --- | --- | --- |
 | Browser (e.g. Chrome, Chromium, Firefox, Brave) | Previous / next tab | Page up / down |
-| OpenCode Desktop (including Rune) | Previous / next session | Previous / next unread session |
+| OpenCode Desktop (including Rune) | Previous / next unread session | Previous / next session |
 | klicker | Open / close the session list | Choose a session; the centre calls it |
 | herdr | Neighbouring pane; at the edge, previous / next tab | Neighbouring pane; at the edge, previous / next workspace |
 | Other apps | Left / right arrow | Up / down arrow |

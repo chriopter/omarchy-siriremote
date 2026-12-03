@@ -362,8 +362,9 @@ class VMouse:
     RING_PROFILES = {
         "browser": {"up": (PAGE_UP,), "down": (PAGE_DOWN,),
                     "left": (CTRL, PAGE_UP), "right": (CTRL, PAGE_DOWN)},
-        "opencode": {"up": (ALT, SHIFT, KEYMAP["up"]), "down": (ALT, SHIFT, KEYMAP["down"]),
-                     "left": (ALT, KEYMAP["up"]), "right": (ALT, KEYMAP["down"])},
+        # up and down go through the sessions in order, left and right jump to the unread ones
+        "opencode": {"up": (ALT, KEYMAP["up"]), "down": (ALT, KEYMAP["down"]),
+                     "left": (ALT, SHIFT, KEYMAP["up"]), "right": (ALT, SHIFT, KEYMAP["down"])},
     }
     BROWSER_CLASSES = {
         "chrome", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "chromium-browser",
