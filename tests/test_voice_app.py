@@ -29,6 +29,8 @@ class Buttons(unittest.TestCase):
         self.mouse = remote.VMouse.__new__(remote.VMouse)
         self.mouse.tap_max, self.mouse.multi_s, self.mouse.hold_s = 0.35, 0.4, 0.5
         self.mouse.pressed, self.mouse.guard_until = False, 0.0
+        self.mouse._lock, self.mouse._back_timer, self.mouse.cursor = threading.RLock(), None, False
+        self.mouse.ring_profile = mock.Mock(return_value=None)       # never the real focus
         self.mouse._ev = mock.Mock()
         self.now = 1000.0
         patch = mock.patch.object(remote.time, "time", lambda: self.now)
@@ -138,6 +140,50 @@ class Buttons(unittest.TestCase):
         self.assertEqual([c.args[2] for c in self.mouse._ev.call_args_list if c.args[0] == 1], [1, 0])
 
 
+class BackTwice(unittest.TestCase):
+    def setUp(self):
+        remote.APP = mock.create_autospec(remote.VoiceApp, instance=True)
+        remote.APP.takes.return_value = False
+        self.mouse = remote.VMouse.__new__(remote.VMouse)
+        self.mouse.tap_max, self.mouse.multi_s, self.mouse.hold_s = 0.35, 0.1, 0.5
+        self.mouse._lock, self.mouse._back_timer, self.mouse.cursor = threading.RLock(), None, False
+        self.mouse.pressed, self.mouse.guard_until = False, 0.0
+        self.mouse._ev = mock.Mock()
+        self.mouse.ring_profile = mock.Mock(return_value="opencode")
+        self.mouse.set_cursor = mock.Mock(side_effect=lambda on: setattr(self.mouse, "cursor", on))
+        self.mouse.herdr_move = mock.Mock()
+
+    def tap(self, button):
+        self.mouse.keys([button])
+        self.mouse.keys([])
+
+    def keys(self):
+        return [c.args[1] for c in self.mouse._ev.call_args_list if c.args[0] == 1 and c.args[2] == 1]
+
+    def test_once_is_escape_a_moment_later(self):
+        self.tap("menu")
+        self.assertEqual(self.keys(), [])
+        time.sleep(0.2)
+        self.assertEqual(self.keys(), [1])
+        self.assertFalse(self.mouse.cursor)
+
+    def test_twice_switches_and_sends_no_escape(self):
+        self.tap("menu")
+        self.tap("menu")
+        time.sleep(0.2)
+        self.assertEqual(self.keys(), [])
+        self.assertTrue(self.mouse.cursor)
+        self.tap("up")
+        self.assertEqual(self.keys(), [103])                # a plain arrow, not the session shortcut
+
+    def test_elsewhere_back_is_escape_at_once(self):
+        self.mouse.ring_profile.return_value = None
+        self.tap("menu")
+        self.tap("menu")
+        self.assertEqual(self.keys(), [1, 1])
+        self.mouse.set_cursor.assert_not_called()
+
+
 class SettingsMenu(unittest.TestCase):
     def test_toggles(self):
         menu = remote.Menu()
@@ -169,6 +215,7 @@ class Takes(unittest.TestCase):
         app.chooses.return_value = app.command.return_value = True
         mouse = remote.VMouse.__new__(remote.VMouse)
         mouse.pressed, mouse.guard_until, mouse._ev = False, 0.0, mock.Mock()
+        mouse._lock, mouse._back_timer, mouse.cursor = threading.RLock(), None, False
         mouse.click(True)
         mouse.click(False)
         app.command.assert_called_once_with("select")

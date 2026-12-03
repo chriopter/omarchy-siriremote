@@ -34,6 +34,8 @@ BarWidget {
   readonly property var touchDefaults: ({ gain: 1.9, k: 0.005, precision: 0.45, roll: 6, smooth: 0.005, land_s: 0.045 })
   readonly property bool connected: running && !!live.connected
   readonly property bool listening: connected && !!live.listening
+  // Back twice made the ring move the text cursor.
+  readonly property bool cursorRing: connected && live.ring === "cursor"
   readonly property bool low: connected && live.percent !== null && live.percent !== undefined
     && live.percent < 20 && !live.charging
 
@@ -158,6 +160,14 @@ BarWidget {
       color: root.listening ? root.iconColor : "transparent"
       border.width: icon.stroke
       border.color: root.iconColor
+    }
+    // The ring as a text cursor: an I-beam in it.
+    Rectangle {
+      visible: root.cursorRing
+      anchors.centerIn: ring
+      width: icon.stroke
+      height: ring.height * 0.62
+      color: root.iconColor
     }
     Repeater {
       model: 2

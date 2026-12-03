@@ -28,7 +28,7 @@ DATA = os.path.expanduser(os.environ.get("SIRI_REMOTE_DATA", "~/.local/share/oma
 RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "omarchy-siriremote")
 os.makedirs(DATA, exist_ok=True)
 os.makedirs(RUN, exist_ok=True)
-STATE = {"t": 0, "menu": None, "searching": False, "connected": False, "percent": None, "charging": False, "full": False, "usb": False, "listening": False}
+STATE = {"t": 0, "menu": None, "ring": None, "searching": False, "connected": False, "percent": None, "charging": False, "full": False, "usb": False, "listening": False}
 state_lock = threading.Lock()
 DEBUG = os.environ.get("SIRI_REMOTE_DEBUG", "")   # "1": touch report statistics in the journal, "raw": every report
 
@@ -388,6 +388,7 @@ class VMouse:
         self.gain, self.k, self.cap, self.noise, self.touch_min = 1.9, 0.005, 1.6, 1, 150
         self.settle_frames, self.settle, self.jump_max, self.touch_keep = 2, 0, 300, 125
         self.tap_max, self.multi_s, self.hold_s = 0.35, 0.4, 0.5
+        self._lock, self._back_timer, self.cursor = threading.RLock(), None, False
         self.pend, self.a9, self.pend_max = None, [], 0.08
         self.land_s, self.lift_drop, self.land_t, self.cmax = 0.045, 15, 0.0, 0
         self.precision, self.slow_v = 0.45, 25.0
@@ -591,8 +592,30 @@ class VMouse:
 
     siri_s = 0.25              # shorter is a tap: dictation only starts after it
 
+    CURSOR_PROFILES = ("opencode", "browser", "herdr")
+
     def keys(self, pressed):
-        """Press/release mapped keys on button state changes."""
+        """Press/release mapped keys on button state changes. One report at a time, also against Back's
+        late Escape from its timer."""
+        with self._lock:
+            self._keys(pressed)
+
+    def back_later(self):
+        """Back pressed once where it may also be pressed twice: Escape, once it is clear no second one comes."""
+        with self._lock:
+            if self._back_timer is not None:
+                self._back_timer = None
+                self.combo([self.KEYMAP["menu"]])
+
+    def set_cursor(self, on):
+        """The ring moves the text cursor instead of what the app's own profile does."""
+        self.cursor = on
+        publish(ring="cursor" if on else None)
+        subprocess.Popen(["notify-send", "-t", "1400", "-h", "string:x-canonical-private-synchronous:siriremote-ring",
+                          "Siri Remote", "Ring: text cursor" if on else "Ring: sessions and tabs"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _keys(self, pressed):
         prev = getattr(self, "_prev", set())
         # Keep each held direction's original key until release, even if focus changes.
         ring_keys = {b: code for b, code in getattr(self, "_ring_keys", {}).items() if b in pressed}
@@ -614,6 +637,20 @@ class VMouse:
                 self._app_ring = 0 if b == "menu" else time.time()
         # a swallowed button counts as new in every report, so it is dropped until it is let go
         new_arrows = [b for b in new_arrows if b not in getattr(self, "_swallow", set())]
+        # Back twice, where the ring has a profile, switches it to the text cursor and back. No Escape goes out then:
+        # twice is what stops a running OpenCode session. Once, it is Escape, a moment late.
+        swallow = getattr(self, "_swallow", set())
+        if "menu" in pressed and "menu" not in prev | swallow and not MENU.open \
+                and self.ring_profile() in self.CURSOR_PROFILES:
+            self._swallow = swallow | {"menu"}
+            if self._back_timer:
+                self._back_timer.cancel()
+                self._back_timer = None
+                self.set_cursor(not self.cursor)
+            else:
+                self._back_timer = threading.Timer(self.multi_s, self.back_later)
+                self._back_timer.daemon = True
+                self._back_timer.start()
         # Back/TV that closed the menu do nothing else until they are let go
         self._swallow = {b for b in getattr(self, "_swallow", set()) if b in pressed}
         pressed = [b for b in pressed if b not in self._swallow]
@@ -622,6 +659,9 @@ class VMouse:
             profile = self.ring_profile()
             bindings = self.RING_PROFILES.get(profile, {})
             for b in new_arrows:
+                if self.cursor and profile in self.CURSOR_PROFILES:
+                    ring_keys[b] = self.KEYMAP[b]
+                    continue
                 if profile == "herdr":
                     threading.Thread(target=self.herdr_move, args=(b,), daemon=True).start()
                     continue

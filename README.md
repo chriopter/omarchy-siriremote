@@ -24,7 +24,7 @@ Needs BlueZ, PipeWire, libopus and Python 3; Hex (with its CLI on PATH), herdr a
 | Touch surface, press | Mouse, left click |
 | Ring ← → ↑ ↓ | Navigation based on the focused window (see below) |
 | TV | Enter |
-| Back | Escape |
+| Back | Escape; twice in OpenCode, a browser or herdr: the ring moves the text cursor instead (twice again: back) |
 | Power | Next workspace; held: settings menu |
 | Siri, held | Dictation with Hex; during a [Klicker](https://github.com/chriopter/klicker) call it talks to the call |
 | Siri, twice | Opens or closes the list of sessions of Klicker |
