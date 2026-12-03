@@ -593,6 +593,7 @@ class VMouse:
     siri_s = 0.25              # shorter is a tap: dictation only starts after it
 
     CURSOR_PROFILES = ("opencode", "browser", "herdr")
+    BACKSPACE = 14
 
     def keys(self, pressed):
         """Press/release mapped keys on button state changes. One report at a time, also against Back's
@@ -637,11 +638,15 @@ class VMouse:
                 self._app_ring = 0 if b == "menu" else time.time()
         # a swallowed button counts as new in every report, so it is dropped until it is let go
         new_arrows = [b for b in new_arrows if b not in getattr(self, "_swallow", set())]
-        # Back twice, where the ring has a profile, switches it to the text cursor and back. No Escape goes out then:
-        # twice is what stops a running OpenCode session. Once, it is Escape, a moment late.
+        # Back twice, where the ring has a profile, switches it to the text cursor. No Escape goes out then: twice is
+        # what stops a running OpenCode session. Once, it is Escape, a moment late. With the cursor Back is
+        # Backspace, held it repeats, and TV sends the text and switches back.
         swallow = getattr(self, "_swallow", set())
-        if "menu" in pressed and "menu" not in prev | swallow and not MENU.open \
-                and self.ring_profile() in self.CURSOR_PROFILES:
+        back = "menu" in pressed and "menu" not in prev | swallow and not MENU.open
+        here = back and self.ring_profile() in self.CURSOR_PROFILES
+        if back:
+            self._back_code = self.BACKSPACE if here and self.cursor else self.KEYMAP["menu"]
+        if here and not self.cursor:
             self._swallow = swallow | {"menu"}
             if self._back_timer:
                 self._back_timer.cancel()
@@ -675,8 +680,8 @@ class VMouse:
             shortcut_keys = {codes[-1] for codes in shortcuts}
             ring_keys = {b: code for b, code in ring_keys.items() if code not in shortcut_keys}
         self._ring_keys = ring_keys
-        now = {self.KEYMAP[b] for b in pressed if b in self.KEYMAP
-               and b not in self.ARROWS} | set(ring_keys.values())
+        keymap = dict(self.KEYMAP, menu=getattr(self, "_back_code", self.KEYMAP["menu"]))
+        now = {keymap[b] for b in pressed if b in keymap and b not in self.ARROWS} | set(ring_keys.values())
         held = getattr(self, "_held", set())
         for code in held - now:
             self._ev(self.EV_KEY, code, 0)
@@ -713,6 +718,8 @@ class VMouse:
         if "tv" in cur and "tv" not in prev:     # TV = Enter; in klicker the same as the centre
             if not ((APP.menu() or APP.chooses() or APP.focused()) and APP.command("select")):
                 self.combo([28])
+                if self.cursor and self.ring_profile() in self.CURSOR_PROFILES:
+                    self.set_cursor(False)
         if "play_pause" in cur and "play_pause" not in prev:
             # 1x play/pause at once; a second press right after skips to the next track and
             # makes sure it plays (the first press had just paused it)

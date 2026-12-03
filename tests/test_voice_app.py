@@ -144,6 +144,7 @@ class BackTwice(unittest.TestCase):
     def setUp(self):
         remote.APP = mock.create_autospec(remote.VoiceApp, instance=True)
         remote.APP.takes.return_value = False
+        remote.APP.menu.return_value = remote.APP.chooses.return_value = remote.APP.focused.return_value = False
         self.mouse = remote.VMouse.__new__(remote.VMouse)
         self.mouse.tap_max, self.mouse.multi_s, self.mouse.hold_s = 0.35, 0.1, 0.5
         self.mouse._lock, self.mouse._back_timer, self.mouse.cursor = threading.RLock(), None, False
@@ -175,6 +176,17 @@ class BackTwice(unittest.TestCase):
         self.assertTrue(self.mouse.cursor)
         self.tap("up")
         self.assertEqual(self.keys(), [103])                # a plain arrow, not the session shortcut
+
+    def test_with_the_cursor_back_deletes_and_tv_sends(self):
+        self.mouse.cursor = True
+        self.mouse.combo = mock.Mock()
+        for _ in range(3):
+            self.tap("menu")
+        self.assertEqual(self.keys(), [14, 14, 14])        # quick presses delete, they don't switch
+        self.assertTrue(self.mouse.cursor)
+        self.tap("tv")
+        self.mouse.combo.assert_called_once_with([28])
+        self.assertFalse(self.mouse.cursor)
 
     def test_elsewhere_back_is_escape_at_once(self):
         self.mouse.ring_profile.return_value = None
