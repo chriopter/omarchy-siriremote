@@ -376,7 +376,7 @@ class VMouse:
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.fd, 0x40045564, self.EV_KEY); fcntl.ioctl(self.fd, 0x40045565, self.BTN_LEFT)
         profile_codes = {code for profile in self.RING_PROFILES.values() for keys in profile.values() for code in keys}
-        for code in set(self.KEYMAP.values()) | profile_codes | {15, 28, 125, 164, 163, 165}:
+        for code in set(self.KEYMAP.values()) | profile_codes | {self.BACKSPACE, 15, 28, 125, 164, 163, 165}:
             fcntl.ioctl(self.fd, 0x40045565, code)
         fcntl.ioctl(self.fd, 0x40045564, 0x14)        # EV_REP: kernel auto-repeat while a key is held
         fcntl.ioctl(self.fd, 0x40045564, self.EV_REL)

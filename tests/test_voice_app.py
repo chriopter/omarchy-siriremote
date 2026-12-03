@@ -140,6 +140,25 @@ class Buttons(unittest.TestCase):
         self.assertEqual([c.args[2] for c in self.mouse._ev.call_args_list if c.args[0] == 1], [1, 0])
 
 
+class Registered(unittest.TestCase):
+    def test_every_key_it_sends_is_announced(self):
+        """A key the virtual keyboard did not announce is dropped by the system without a word."""
+        announced = []
+        def ioctl(fd, request, value=0):
+            if request == 0x40045565:
+                announced.append(value)
+        with mock.patch.object(remote.os, "open", return_value=99), mock.patch.object(remote.fcntl, "ioctl", ioctl), \
+                mock.patch.object(remote.VMouse, "reload", create=True), mock.patch.object(remote.os, "write"):
+            try:
+                remote.VMouse()
+            except Exception:
+                pass                                  # what comes after announcing the keys does not matter here
+        mouse = remote.VMouse
+        sent = set(mouse.KEYMAP.values()) | {mouse.BACKSPACE, 28}
+        sent |= {c for profile in mouse.RING_PROFILES.values() for keys in profile.values() for c in keys}
+        self.assertEqual(sent - set(announced), set())
+
+
 class BackTwice(unittest.TestCase):
     def setUp(self):
         remote.APP = mock.create_autospec(remote.VoiceApp, instance=True)
